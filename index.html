@@ -7,6 +7,11 @@
 .drop.invc.over{border-style:dashed}
 .invc-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .invc-h .note{margin-left:auto}
+
+.led-docks{display:grid;gap:6px}
+.led-dock{display:grid;grid-template-columns:auto 1fr;gap:2px 6px;align-items:center}
+.led-dock select{max-width:none;width:100%}
+.led-dock .note{grid-column:2}
 /* editor de layout */
 .toast{z-index:300}
 .led{position:fixed;inset:0;z-index:250;background:var(--bg);display:flex;flex-direction:column}
@@ -503,7 +508,7 @@ input[type=datetime-local],input[type=number]{width:100%;min-width:0;padding:5px
       <button class="playb" id="play" aria-label="Pausar"></button>
       <div class="clock" aria-live="polite"><strong id="clk">06:00</strong><span><span id="day">Día 1</span> · <span id="shift">Turno mañana</span><span id="skyChip"></span></span></div>
       <div class="seg" id="speed" role="group" aria-label="Velocidad de simulación">
-        <button data-v="1">1×</button><button data-v="5" aria-pressed="true">5×</button><button data-v="20">20×</button><button data-v="60">60×</button><button data-v="240">240×</button>
+        <button data-v="1" aria-pressed="true">1×</button><button data-v="5">5×</button><button data-v="20">20×</button><button data-v="60">60×</button><button data-v="240">240×</button>
       </div>
       <select id="horSel" class="horsel" aria-label="Período simulado"></select>
       <button class="ib" id="reset" title="Reiniciar simulación" aria-label="Reiniciar simulación"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg></button>
@@ -825,7 +830,7 @@ let S=freshState(C);const SNAPS=new Map();
 const snap=()=>SNAPS.set(S.t,structuredClone(S));
 snap();
 const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-let playing=!reduce,speed=5,dirty=true;
+let playing=false,speed=1,dirty=true;
 function invalidateFuture(){for(const k of [...SNAPS.keys()])if(k>S.t)SNAPS.delete(k)}
 function scrubTo(target){
   target=Math.max(0,Math.min(S.end,Math.round(target)));
@@ -1019,7 +1024,8 @@ function init3D(){
   el.addEventListener('pointermove',onHover);el.addEventListener('pointerleave',()=>{$('#tip').hidden=true});el.addEventListener('dblclick',onDbl);
 }
 function disposeTree(o){o.traverse(n=>{if(n.geometry&&!Object.values(G).includes(n.geometry))n.geometry.dispose();if(n.material&&(n.isSprite||n.userData.own)){for(const m of[].concat(n.material)){if(m&&m.map&&m.map.isTexture)m.map.dispose();if(m&&m.dispose)m.dispose()}}})}
-function buildLayout(){
+var EQ_ANIM=[];
+function buildLayout(){EQ_ANIM=[];
   if(!scene)return;
   if(root){scene.remove(root);disposeTree(root)}
   root=new THREE.Group();scene.add(root);CLZ=[];agents=[];NAV=null;docks3=[];yard3=[];route3=[];parkCars=[];traffic=[];labelsG=new THREE.Group();root.add(labelsG);
@@ -1305,8 +1311,59 @@ function buildCroquisInterior(D,add,plane,box){
     dummy.position.y=PH+.04;dummy.scale.y=.08;dummy.scale.x+=.02;dummy.scale.z+=.02;dummy.updateMatrix();pm.setMatrixAt(k*2+1,dummy.matrix)});
   pm.castShadow=true;pm.receiveShadow=true;root.add(pm);
   for(const q of CRQ().rooms.filter(q=>q[5]==='cage')){const r=R(q[1],q[2],q[3],q[4]),mm=new THREE.InstancedMesh(BOX,MAT.mesh,4),e=[[cx(r),r.z0,W(r),.04],[cx(r),r.z1,W(r),.04],[r.x0,cz(r),.04,Lz(r)],[r.x1,cz(r),.04,Lz(r)]];e.forEach(([x,z,sx,sz],k)=>{dummy.rotation.set(0,0,0);dummy.position.set(x,1.3,z);dummy.scale.set(sx,2.6,sz);dummy.updateMatrix();mm.setMatrixAt(k,dummy.matrix)});root.add(mm)}
+  buildEquip(R);
 }
 const part0=(x,z)=>B(0xc59a5e,[x,.4,z],[1,.8,1.1]);
+/* ---- equipos: rack carrusel (vertical u horizontal), cinta transportadora y sorter ---- */
+const CARR_H=6.4;
+// medidas de una cinta: a lo largo del lado mayor; el sorter suma salidas (rampas) a los costados
+function convGeom(r,kind){const wx=r.x1-r.x0,wz=r.z1-r.z0,alongX=wx>=wz,L=Math.max(.8,(alongX?wx:wz)-.2),short=alongX?wz:wx,bw=Math.min(.9,Math.max(.5,short-.3)),
+  cl=kind==='sorter'?Math.max(.7,short/2-bw/2-.1):0;return{alongX,L,bw,cl,half:bw/2+.08+(kind==='sorter'?cl+.25:0),cx:(r.x0+r.x1)/2,cz:(r.z0+r.z1)/2}}
+function carrCap(e){const w=(e[2]-e[0]+1)*CW,d=(e[3]-e[1]+1)*RH;if(e[4]==='h'){const L=Math.max(w,d)-.4,S=Math.min(w,d)-.4,rad=Math.max(.5,S/2-.35),Ls=Math.max(0,L-2*rad-.7);return Math.max(4,Math.floor((2*Ls+2*Math.PI*rad)/.7))*6}
+  return Math.max(10,Math.floor((CARR_H-1)/.45))*2}
+const EQM={};
+function buildEquip(R){
+  const Q=CRQ(),parts=[],T=(c,p,s,r)=>parts.push(part(G.box,c,p,r||null,s)),cx=r=>(r.x0+r.x1)/2,cz=r=>(r.z0+r.z1)/2;
+  if(!EQM.carton){EQM.carton=new THREE.MeshStandardMaterial({color:0xcfa56c,roughness:.85});EQM.bin=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.6})}
+  // carruseles
+  for(const e of Q.carr||[]){const[c0,r0,c1,r1,kind,cl,face]=e,r=R(c0,r0,c1,r1),w=r.x1-r.x0-.4,d=r.z1-r.z0-.4,x=cx(r),z=cz(r),col=cli(cl).col;
+    if(kind!=='h'){const H=CARR_H,f={S:[0,1],N:[0,-1],E:[1,0],W:[-1,0]}[face]||[0,1],nx=f[0],nz=f[1],tx=nz?1:0,tz=nz?0:1,dn=nz?d:w,wt=nz?w:d;
+      const F=(ot,y,on,st,sy,sn,c)=>T(c,[x+tx*ot+nx*on,y,z+tz*ot+nz*on],nz?[st,sy,sn]:[sn,sy,st]);
+      T(0xe9edf1,[x,H/2,z],[w,H,d]);
+      for(const sx of[-1,1])for(const sz of[-1,1])T(0xa7b1bb,[x+sx*(w/2-.05),H/2,z+sz*(d/2-.05)],[.12,H+.02,.12]);
+      T(0xf47a1f,[x,H-.35,z],[w+.03,.22,d+.03]);T(col,[x,H-.62,z],[w+.03,.12,d+.03]);T(0x5b6b7c,[x,.06,z],[w+.1,.12,d+.1]);
+      const ow=Math.min(wt*.72,2.2);F(0,1.3,dn/2+.005,ow,.85,.02,0x2b3138);F(0,.92,dn/2+.3,ow,.05,.62,0xbfc6cc);
+      for(let k=-1;k<=1;k++)F(k*ow*.3,1.08,dn/2+.3,ow*.22,.28,.4,0xcfa56c);
+      F(wt/2-.28,1.35,dn/2+.04,.32,.5,.08,0x1f2329);F(wt/2-.28,1.45,dn/2+.09,.2,.12,.02,0x3bd16f);
+      const sp=makeLabel('RACK CARRUSEL','VERTICAL · '+cliName(cl).toUpperCase(),4.8);sp.userData.cl=cl;sp.position.set(x,H+1.3,z);labelsG.add(sp);continue}
+    // horizontal: bandejas que giran en un circuito ovalado
+    const alongX=w>=d,L=(alongX?w:d),Sd=(alongX?d:w),rad=Math.max(.5,Sd/2-.35),Ls=Math.max(0,L-2*rad-.7),P=2*Ls+2*Math.PI*rad,n=Math.max(4,Math.floor(P/.7));
+    const A=(a,b)=>alongX?[x+a,z+b]:[x+b,z+a];
+    {const[px,pz]=A(0,0);T(0x5b6b7c,[px,.08,pz],alongX?[w,.16,d]:[w,.16,d]);T(0x7b858f,[px,1.35,pz],alongX?[Ls+.1,2.5,.14]:[.14,2.5,Ls+.1]);for(const sg of[-1,1]){const[qx,qz]=A(0,sg*(rad+.32));T(0x5b6b7c,[qx,2.62,qz],alongX?[Ls,.08,.08]:[.08,.08,Ls])}}
+    for(const s of[-1,1]){const[px,pz]=A(s*Ls/2,0);parts.push(part(G.cyl,0x7b858f,[px,1.35,pz],null,[.12,2.5,.12]))}
+    const bins=new THREE.InstancedMesh(BOX,EQM.bin,n),c3=new THREE.Color(col).lerp(new THREE.Color(0xffffff),.35),c4=c3.clone().multiplyScalar(.82);for(let k=0;k<n;k++)bins.setColorAt(k,k%2?c4:c3);bins.castShadow=true;root.add(bins);
+    const place=off=>{for(let k=0;k<n;k++){let s=((off+k*P/n)%P+P)%P,a,b,ang;
+        if(s<Ls){a=-Ls/2+s;b=rad;ang=0}else if((s-=Ls)<Math.PI*rad){const t=s/rad;a=Ls/2+Math.sin(t)*rad;b=Math.cos(t)*rad;ang=t}else if((s-=Math.PI*rad)<Ls){a=Ls/2-s;b=-rad;ang=Math.PI}else{s-=Ls;const t=s/rad;a=-Ls/2-Math.sin(t)*rad;b=-Math.cos(t)*rad;ang=Math.PI+t}
+        const[px,pz]=A(a,b);dummy.position.set(px,1.3,pz);dummy.rotation.set(0,alongX?-ang:-ang+Math.PI/2,0);dummy.scale.set(.56,2.1,.5);dummy.updateMatrix();bins.setMatrixAt(k,dummy.matrix)}
+      bins.instanceMatrix.needsUpdate=true};
+    let off=0;place(0);EQ_ANIM.push(dt=>{off+=dt*.35;place(off)});
+    const sp=makeLabel('RACK CARRUSEL','HORIZONTAL · '+cliName(cl).toUpperCase(),4.8);sp.userData.cl=cl;sp.position.set(x,4,z);labelsG.add(sp)}
+  // cintas transportadoras y sorters
+  for(const e of Q.conv||[]){const[c0,r0,c1,r1,kind,dir]=e,r=R(c0,r0,c1,r1),g=convGeom(r,kind),{alongX,L,bw}=g,x=g.cx,z=g.cz,Y=.86;
+    const P=(a,b)=>alongX?[x+a,z+b]:[x+b,z+a],S3=(sa,sy,sb)=>alongX?[sa,sy,sb]:[sb,sy,sa];
+    {const[px,pz]=P(0,0);T(0x2b2f33,[px,Y,pz],S3(L,.04,bw))}
+    for(const s of[-1,1]){const[px,pz]=P(0,s*(bw/2+.04));T(0x5b6b7c,[px,Y-.04,pz],S3(L,.16,.06));const[gx,gz]=P(0,s*(bw/2+.05));T(0xf2c200,[gx,Y+.22,gz],S3(L,.035,.03))}
+    for(let a=-L/2+.3;a<=L/2-.2;a+=1.8)for(const s of[-1,1]){const[px,pz]=P(a,s*(bw/2+.02));T(0x7b858f,[px,(Y-.1)/2,pz],[.06,Y-.1,.06])}
+    {const[px,pz]=P((dir<0?-1:1)*(L/2-.2),0);T(0x1f5fd6,[px,Y+.02,pz],S3(.4,.34,bw+.12))}
+    if(kind==='sorter'){for(let a=-L/2+1.4,k=0;a<=L/2-1;a+=2.3,k++)for(const s of[-1,1]){const cl=g.cl,[px,pz]=P(a,s*(bw/2+cl/2+.05)),tilt=.32;
+        parts.push(part(G.box,0x9aa3ab,[px,Y-.22,pz],alongX?[-s*tilt,0,0]:[0,0,s*tilt],S3(.75,.04,cl)));
+        const[tx,tz]=P(a,s*(bw/2+cl+.2));T(k%2?0x3d6fb3:0x13a08a,[tx,.28,tz],S3(.62,.56,.46))}}
+    const n=Math.max(2,Math.floor(L/1.5)),ct=new THREE.InstancedMesh(BOX,EQM.carton,n);ct.castShadow=true;root.add(ct);
+    const place=off=>{for(let k=0;k<n;k++){const a=(((off+k*L/n)%L)+L)%L-L/2,[px,pz]=P((dir<0?-1:1)*a,0);dummy.position.set(px,Y+.2,pz);dummy.rotation.set(0,0,0);dummy.scale.set(...S3(.5,.36,Math.min(.42,bw-.1)));dummy.updateMatrix();ct.setMatrixAt(k,dummy.matrix)}ct.instanceMatrix.needsUpdate=true};
+    let off=0;place(0);EQ_ANIM.push(dt=>{off+=dt*.9;place(off)});
+    const sp=makeLabel(kind==='sorter'?'SORTER':'CINTA TRANSPORTADORA',kind==='sorter'?'CLASIFICA POR SALIDA':'TRANSPORTE DE CAJAS',4.4);sp.position.set(x,2.6,z);labelsG.add(sp)}
+  if(parts.length){const m=new THREE.Mesh(merge(parts),MAT.vc);m.castShadow=true;m.receiveShadow=true;root.add(m)}
+}
 const DOCK_COL={in:[0xe6dff8,0x7a56d6,'rgba(90,60,170,.65)'],out:[0xdde8fa,0x1f5fd6,'rgba(25,80,190,.65)'],both:[0xd8f0ea,0x13a08a,'rgba(10,110,90,.7)'],off:[0xeceff1,0x9aa3ab,'rgba(90,100,110,.6)']};
 function applyLayers(){
   if(!root)return;[palletsM,cartons,stagingM,recvM,...Object.values(STG).map(x=>x.m)].forEach(m=>m.visible=layers.stock);labelsG.visible=layers.labels;agentRoot.visible=layers.agents;
@@ -1341,6 +1398,8 @@ function navGrid(){
       for(const x of[r.x0,r.x1])fill(solid,x-.06,x+.06,r.z0,Math.min(r.z1,D.zWall))}
     for(const[t,c0,r0,c1,r1]of CRQ().tables){const r=R(c0,r0,c1,r1),cx=(r.x0+r.x1)/2;for(let z=r.z0+1;z<r.z1-.6;z+=1.6)fill(solid,cx-.95,cx+.95,z-.45,z+.45)}
     {const r=R(...CRQ().cart);fill(fkNo,r.x0-.5,r.x1+.5,r.z0-.2,r.z1+.3)}
+    for(const e of CRQ().carr||[]){const r=R(e[0],e[1],e[2],e[3]);fill(solid,r.x0+.15,r.x1-.15,r.z0+.15,r.z1-.15)}
+    for(const e of CRQ().conv||[]){const r=R(e[0],e[1],e[2],e[3]),g=convGeom(r,e[4]);if(g.alongX)fill(solid,g.cx-g.L/2,g.cx+g.L/2,g.cz-g.half,g.cz+g.half);else fill(solid,g.cx-g.half,g.cx+g.half,g.cz-g.L/2,g.cz+g.L/2)}
     // la senda peatonal frente a vestuarios y comedor es sólo para personas; el resto de las sendas se pueden cruzar
     for(const w of CRQ().pwalk||[]){const r=R(...w);fill(fkNo,r.x0,r.x1,r.z0-.15,r.z1)}
     for(const[c0,r0,c1,r1]of CRQ().walks){const r=R(c0,r0,c1,r1);fill(walk,r.x0,r.x1,r.z0,r.z1)}
@@ -1531,6 +1590,7 @@ function animateScene(dt,now){
   if(gateB){const D=dims();let o=false,i=false;const chk=v=>{if(!v.visible)return;if(Math.abs(v.position.x-D.gx)<11&&Math.abs(v.position.z-D.gz)<7){if(v.position.z>D.gz)o=true;else i=true}};
     route3.forEach(rv=>{for(const k in rv)chk(rv[k])});arrive3.forEach(chk);
     for(const[b,up]of[[gateB.out,o],[gateB.in,i]]){const tgt=up?1.35:0;b.userData.a+=(tgt-b.userData.a)*Math.min(1,dt*4);b.rotation.x=-b.userData.side*b.userData.a}}
+  if(EQ_ANIM.length&&playing)for(const f of EQ_ANIM)f(dt);
   if(hlG&&hlG.children.length){const y=Math.sin(now/260)*.18;hlG.children.forEach(c=>{c.position.y=c.userData.y+y;c.rotation.y+=dt*2})}
 }
 /* vehículos en movimiento: se ubican cada cuadro con el minuto fraccionario de la simulación */
@@ -2831,16 +2891,17 @@ const MOD_COLS=13,ROW1=50,SECS='ABCDEFGHIJKL'.split('');
 function croqOk(q){return!!(q&&Array.isArray(q.rv)&&Array.isArray(q.rh)&&Array.isArray(q.docks)&&q.docks.length&&Array.isArray(q.rooms)&&q.W>0)}
 function croqNorm(src){const q=JSON.parse(JSON.stringify(src));q.W=q.W||51;q.cart=q.cart||[14,28,28,28];q.pwalk=q.pwalk||[];q.zones=q.zones||{};
   q.recv=q.recv||[3,31,5,50];q.disp=q.disp||[46,33,52,42];q.pdoors=q.pdoors||[];q.mainRow=q.mainRow||25;
-  for(const k of['rv','rh','rooms','tables','areas','walks','docks','walls'])q[k]=Array.isArray(q[k])?q[k]:[];
+  for(const k of['rv','rh','rooms','tables','areas','walks','docks','walls','carr','conv'])q[k]=Array.isArray(q[k])?q[k]:[];
   const ids=CLI_IDS(),ok=v=>ids.includes(v)?v:null;
   q.rv.forEach(e=>{e[5]=e[5]||null;e[6]=ok(e[6])||ok(e[4]==='A'?(e[0]<17?'HP':'SPX'):e[4]==='B'?(e[5]==='bin'?'GSK':'MOT'):'GSK')||ids[0]});
   q.rh.forEach(e=>{e[5]=e[5]||null;e[6]=ok(e[6])||ok(e[4]==='C'?(e[0]<25?'COV':'MDT'):'GSK')||ids[0]});
   delete q.dockCfg;delete q.rev;return q}
-const LED={E:null,cfg:[],hist:[],tool:'sel',sel:null,drag:null,cl:null,sec:'E',kind:'rack',mod:true,lev:4,sw:10,sh:6,ox:0,oy:0,dirty:false};
-const LT={rv:'Rack vertical',rh:'Rack horizontal',rooms:'Sala u oficina',tables:'Mesas de preparación',areas:'Área pintada',walks:'Senda peatonal',docks:'Muelle',walls:'Pared interior',zone:'Zona de preparación',recv:'Zona de recepción',disp:'Zona de pre-despacho',cart:'Estacionamiento de carros'};
+const LED={E:null,cfg:[],hist:[],tool:'sel',sel:null,drag:null,cl:null,sec:'E',kind:'rack',carrK:'v',mod:true,lev:4,sw:10,sh:6,ox:0,oy:0,dirty:false};
+const LT={rv:'Rack vertical',rh:'Rack horizontal',rooms:'Sala u oficina',tables:'Mesas de preparación',areas:'Área pintada',walks:'Senda peatonal',docks:'Muelle',walls:'Pared interior',zone:'Zona de preparación',recv:'Zona de recepción',disp:'Zona de pre-despacho',cart:'Estacionamiento de carros',carr:'Rack carrusel',conv:'Cinta transportadora'};
 const ROOMK={office:'Oficina',locker:'Vestuario (baño)',dining:'Comedor',training:'Capacitación',work:'Área de trabajo',cage:'Sector de cliente (jaula)'};
 const LED_TOOLS=[['sel','Seleccionar y mover','#66737f'],['rackV2','Rack doble vertical','#f47a1f'],['rackV1','Rack simple vertical','#f8b27a'],['rackH2','Rack doble horizontal','#f47a1f'],['rackH1','Rack simple horizontal','#f8b27a'],
-  ['dock','Muelle','#1f5fd6'],['zone','Zona de preparación','#13a08a'],['table','Mesas de preparación','#b08a5a'],['area','Área pintada','#f6dcc8'],['room','Sala u oficina','#9aa6b2'],['walk','Senda peatonal','#8cc98c'],
+  ['carr','Rack carrusel','#5b6b7c'],['conv','Cinta transportadora','#2b2f33'],['sorter','Sorter (cinta con salidas)','#9aa3ab'],
+  ['dock','Muelle (dock)','#1f5fd6'],['zone','Zona de preparación','#13a08a'],['table','Mesas de preparación','#b08a5a'],['area','Área pintada','#f6dcc8'],['room','Sala u oficina','#9aa6b2'],['walk','Senda peatonal','#8cc98c'],
   ['recv','Zona de recepción','#a58ae6'],['disp','Zona de pre-despacho','#8db6ea'],['erase','Borrar','#d63f3f']];
 const LED_HINT={sel:'Tocá un elemento para ver y cambiar sus datos. Arrastralo para moverlo. Supr borra el elemento elegido.',
   rackV2:'Arrastrá hacia abajo sobre una columna: se arman dos racks espalda con espalda (ocupan 2 columnas). Dejá 1 columna libre entre pares para el pasillo.',
@@ -2852,7 +2913,10 @@ const LED_HINT={sel:'Tocá un elemento para ver y cambiar sus datos. Arrastralo 
   table:'Dibujá un rectángulo con las mesas de preparación o cerrado de pedidos.',area:'Dibujá un rectángulo para pintar un área en el piso (por ejemplo, preparación y cerrado).',
   room:'Dibujá un rectángulo para una sala: oficina, vestuario, comedor o capacitación. Después elegí el tipo a la derecha.',
   walk:'Dibujá una senda peatonal. Los operarios la prefieren y los autoelevadores la evitan.',recv:'Dibujá dónde se dejan los pallets recibidos. Reemplaza la zona actual.',
-  disp:'Dibujá dónde se consolidan los pedidos antes de cargar. Reemplaza la zona actual.',erase:'Tocá el elemento que quieras borrar.'};
+  disp:'Dibujá dónde se consolidan los pedidos antes de cargar. Reemplaza la zona actual.',erase:'Tocá el elemento que quieras borrar.',
+  carr:'Dibujá el lugar del carrusel. Vertical: una torre de unos 6 m de alto con bandejas que bajan a la ventana del operario (mínimo 2 × 2 casillas). Horizontal: bandejas que giran en un circuito ovalado. Elegí el tipo a la izquierda.',
+  conv:'Dibujá la cinta a lo largo: va en el sentido del lado más largo. Después elegís hacia dónde avanza. Operarios y autoelevadores la rodean.',
+  sorter:'Dibujá el sorter a lo largo: es una cinta con salidas (rampas) a los dos costados que reparten las cajas por destino o cliente. Conviene de 3 filas o 2 columnas de ancho.'};
 const ledClone=o=>JSON.parse(JSON.stringify(o));
 function ledPush(){LED.hist.push(ledClone({E:LED.E,cfg:LED.cfg}));if(LED.hist.length>60)LED.hist.shift();LED.dirty=true}
 function ledUndo(){const h=LED.hist.pop();if(!h)return toast('No hay cambios para deshacer.');LED.E=h.E;LED.cfg=h.cfg;LED.sel=null;ledDraw();ledSide()}
@@ -2861,19 +2925,19 @@ function ledRect(t,e){switch(t){case'rv':return[e[0],e[1],e[0],e[2]];case'rh':re
 function ledSetRect(t,e,[c0,r0,c1,r1]){switch(t){case'rv':e[0]=c0;e[1]=r0;e[2]=r1;break;case'rh':e[0]=r0;e[1]=c0;e[2]=c1;break;case'rooms':case'tables':case'areas':e[1]=c0;e[2]=r0;e[3]=c1;e[4]=r1;break;
   case'docks':e[0]=c0;e[1]=c1;e[2]=r0;break;default:e[0]=c0;e[1]=r0;e[2]=c1;e[3]=r1}}
 function ledItems(){const E=LED.E,L=[],add=(t,arr)=>arr.forEach((e,i)=>L.push({t,i,e}));
-  add('rv',E.rv);add('rh',E.rh);add('docks',E.docks);add('tables',E.tables);add('walls',E.walls);add('rooms',E.rooms);
+  add('rv',E.rv);add('rh',E.rh);add('carr',E.carr);add('conv',E.conv);add('docks',E.docks);add('tables',E.tables);add('walls',E.walls);add('rooms',E.rooms);
   for(const k of Object.keys(E.zones))L.push({t:'zone',k,e:E.zones[k]});L.push({t:'recv',e:E.recv},{t:'disp',e:E.disp},{t:'cart',e:E.cart});add('walks',E.walks);add('areas',E.areas);return L}
 const ledGet=s=>s?s.t==='zone'?LED.E.zones[s.k]:['recv','disp','cart'].includes(s.t)?LED.E[s.t]:(LED.E[s.t]||[])[s.i]:null;
-const SOLID=['rv','rh','rooms','tables','walls'];
+const SOLID=['rv','rh','rooms','tables','walls','carr','conv'];
 const ovl=(a,b)=>a[0]<=b[2]&&b[0]<=a[2]&&a[1]<=b[3]&&b[1]<=a[3];
-function ledClash(t,rect,self){if(!SOLID.includes(t))return null;if(t==='rv'||t==='rh'){const d=LED.E.docks.findIndex(d=>d!==self&&ovl(rect,ledRect('docks',d)));if(d>=0)return{t:'docks',i:d,e:LED.E.docks[d]}}for(const it of ledItems()){if(!SOLID.includes(it.t)||it.e===self)continue;if(ovl(rect,ledRect(it.t,it.e)))return it}return null}
+function ledClash(t,rect,self){if(!SOLID.includes(t))return null;if(t==='rv'||t==='rh'||t==='carr'||t==='conv'){const d=LED.E.docks.findIndex(d=>d!==self&&ovl(rect,ledRect('docks',d)));if(d>=0)return{t:'docks',i:d,e:LED.E.docks[d]}}for(const it of ledItems()){if(!SOLID.includes(it.t)||it.e===self)continue;if(ovl(rect,ledRect(it.t,it.e)))return it}return null}
 function ledDockClash(c0,c1,self){return LED.E.docks.find(d=>d!==self&&c0<=d[1]+1&&c1>=d[0]-1)}
 const inB=([c0,r0,c1,r1])=>c0>=2&&r0>=2&&c1<=LED.E.W+1&&r1<=ROW1&&c0<=c1&&r0<=r1;
 const itName=it=>it.t==='zone'?'la zona de '+cliName(it.k):it.t==='rooms'?'la sala '+it.e[0]:it.t==='tables'?'las mesas '+it.e[0]:it.t==='docks'?'el muelle '+(it.i+1):it.t==='rv'||it.t==='rh'?'el rack '+(it.i+1)+' ('+(it.t==='rv'?'vertical':'horizontal')+')':LT[it.t].toLowerCase();
 function ledHit(c,r){if(r>ROW1){const i=LED.E.docks.findIndex(d=>c>=d[0]&&c<=d[1]);return i>=0?{t:'docks',i,e:LED.E.docks[i]}:null}
   for(const it of ledItems()){const[a,b,cc,d]=ledRect(it.t,it.e);if(c>=a&&c<=cc&&r>=b&&r<=d)return it}return null}
 function ledPos(){const E=LED.E;let n=0;for(const e of E.rv)n+=(e[2]-e[1]+1);for(const e of E.rh)n+=(e[2]-e[1]+1)*2;return n*LED.lev}
-function ledCounts(){const E=LED.E;return{pos:ledPos(),racks:E.rv.length+E.rh.length,docks:E.docks.length,zones:Object.keys(E.zones).length,w:E.W*CW,d:(ROW1-1)*RH}}
+function ledCounts(){const E=LED.E;return{carr:E.carr.length,carrPos:E.carr.reduce((a,e)=>a+carrCap(e),0),conv:E.conv.length,pos:ledPos(),racks:E.rv.length+E.rh.length,docks:E.docks.length,zones:Object.keys(E.zones).length,w:E.W*CW,d:(ROW1-1)*RH}}
 
 /* abrir, dibujar y aplicar */
 function ledOpen(){
@@ -2892,6 +2956,7 @@ function ledTools(){const secs=[...new Set([...LED.E.rv,...LED.E.rh].map(e=>e[4]
   <label class="led-f"><span>Cliente</span><select id="ledCl">${C.clients.map(k=>`<option value="${k.id}"${k.id===LED.cl?' selected':''}>${esc(k.n)}</option>`).join('')}</select></label>
   <label class="led-f"><span>Sector de racks</span><select id="ledSec">${secs.map(s=>`<option${s===LED.sec?' selected':''}>${s}</option>`).join('')}</select></label>
   <label class="led-f"><span>Tipo de estructura</span><select id="ledKind"><option value="rack"${LED.kind==='rack'?' selected':''}>Rack selectivo (pallets)</option><option value="shelf"${LED.kind==='shelf'?' selected':''}>Estantería (cajas)</option></select></label>
+  <label class="led-f"><span>Tipo de carrusel</span><select id="ledCarrK"><option value="v"${LED.carrK!=='h'?' selected':''}>Vertical (torre)</option><option value="h"${LED.carrK==='h'?' selected':''}>Horizontal (circuito)</option></select></label>
   <h3>Nave y módulos</h3>
   <div class="led-f"><span>Ancho de la nave</span><div class="led-stp"><button data-mod="-1" aria-label="Quitar módulo">−</button><b id="ledW"></b><button data-mod="1" aria-label="Agregar módulo">+</button></div><span class="note">Cada módulo suma ${MOD_COLS*CW} m de ancho a la derecha.</span></div>
   <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="ledModFill"${LED.mod?' checked':''} style="margin-top:3px"><span class="note">Al agregar un módulo, llenarlo con racks del cliente elegido y un muelle</span></label>
@@ -2932,6 +2997,16 @@ function ledDraw(){const cv=$('#ledCv');if(!cv||$('#led').hidden||!LED.E)return;
   for(const e of E.rooms){const r=ledRect('rooms',e);box(r,e[5]==='cage'?'rgba(220,220,220,.9)':'#e6ebf1','#7d8a97',2);txt(e[0],r,'#33404d')}
   for(const e of E.tables){const r=ledRect('tables',e);box(r,'#ead9c2','#9c7a52',1.5);txt(e[0],r,'#6b5235')}
   for(const e of E.walls)box(e,'#1d242c',null);
+  for(const e of E.carr){const c=cli(e[5]).col,[a,b,w,h]=box(e,'#5b6b7c',hexA(c,1),2.5);x.fillStyle=hexA(c,.55);
+    if(e[4]==='h'){x.beginPath();const rr=Math.min(w,h)/2-2;x.lineWidth=Math.max(2,rr*.35);x.strokeStyle=hexA(c,.9);if(x.roundRect){x.roundRect(a+4,b+4,w-8,h-8,rr);x.stroke()}}
+    else{const f=e[6]||'S',k=Math.max(2,Math.min(4,sw*.25));x.fillStyle='#f47a1f';if(f==='S')x.fillRect(a,b+h-k,w,k);else if(f==='N')x.fillRect(a,b,w,k);else if(f==='E')x.fillRect(a+w-k,b,k,h);else x.fillRect(a,b,k,h)}
+    txt(e[4]==='h'?'CARRUSEL H':'CARRUSEL',e,'#fff')}
+  for(const e of E.conv){const[a,b,w,h]=box(e,e[4]==='sorter'?'#c9d0d6':'#dfe3e7','#5b6b7c',1.5),ax=w>=h,bw=Math.max(3,Math.min(ax?h:w,ax?h*.55:w*.55));
+    x.fillStyle='#2b2f33';if(ax)x.fillRect(a,b+h/2-bw/2,w,bw);else x.fillRect(a+w/2-bw/2,b,bw,h);
+    if(e[4]==='sorter'){x.strokeStyle='#5b6b7c';x.lineWidth=1.5;const L=ax?w:h;for(let s=10;s<L-6;s+=Math.max(10,sw*1.15)){x.beginPath();if(ax){x.moveTo(a+s,b+2);x.lineTo(a+s,b+h-2)}else{x.moveTo(a+2,b+s);x.lineTo(a+w-2,b+s)}x.stroke()}x.fillStyle='#2b2f33';if(ax)x.fillRect(a,b+h/2-bw/2,w,bw);else x.fillRect(a+w/2-bw/2,b,bw,h)}
+    // flechas del sentido de avance
+    x.fillStyle='#f2c200';const L=ax?w:h,st=Math.max(14,sw*1.6),dr=e[5]<0?-1:1;for(let s=st/2;s<L-4;s+=st){const cx0=ax?a+s:a+w/2,cy0=ax?b+h/2:b+s,k=Math.min(bw*.4,5);x.beginPath();
+      if(ax){x.moveTo(cx0+dr*k,cy0);x.lineTo(cx0-dr*k,cy0-k);x.lineTo(cx0-dr*k,cy0+k)}else{x.moveTo(cx0,cy0+dr*k);x.lineTo(cx0-k,cy0-dr*k);x.lineTo(cx0+k,cy0-dr*k)}x.fill()}}
   const rack=(t,e)=>{const r=ledRect(t,e),c=cli(e[6]).col,sm=e[5]&&e[5]!=='rack';const[a,b,w,h]=box(r,hexA(c,sm?.45:.85),hexA(c,1),1);
     // frente hacia el pasillo: borde naranja
     x.fillStyle='#f47a1f';const f=-(e[3]||1),k=Math.max(1.5,Math.min(3,sw*.18));if(t==='rv')x.fillRect(f<0?a:a+w-k,b,k,h);else x.fillRect(a,f<0?b:b+h-k,w,k)};
@@ -2948,10 +3023,10 @@ function ledDraw(){const cv=$('#ledCv');if(!cv||$('#led').hidden||!LED.E)return;
   // borrador del dibujo
   if(LED.drag&&LED.drag.mode==='draw'){const q=ledDraft();if(q){const ok=q.ok;box(q.rect,ok?'rgba(31,95,214,.18)':'rgba(214,63,63,.22)',ok?'#1f5fd6':'#d63f3f',2,[5,3]);
     if(q.label){x.font='700 12px "Plus Jakarta Sans",sans-serif';const t=q.label,w=x.measureText(t).width+10,a=Math.min(LX(q.rect[2]+1)+6,X1-w),b=Math.max(Y0,LY(q.rect[1])-20);x.fillStyle='rgba(19,28,38,.88)';x.fillRect(a,b,w,18);x.fillStyle='#fff';x.textAlign='left';x.textBaseline='middle';x.fillText(t,a+5,b+9)}}}
-  const C2=ledCounts();$('#ledInfo').textContent=`Nave de ${C2.w.toLocaleString('es-AR')} m × ${C2.d.toFixed(0)} m · ${C2.pos.toLocaleString('es-AR')} posiciones · ${C2.racks} racks · ${C2.docks} muelles · ${C2.zones} zonas de preparación`;
+  const C2=ledCounts();$('#ledInfo').textContent=`Nave de ${C2.w.toLocaleString('es-AR')} m × ${C2.d.toFixed(0)} m · ${C2.pos.toLocaleString('es-AR')} posiciones · ${C2.racks} racks${C2.carr?` · ${C2.carr} carrusel${C2.carr>1?'es':''}`:''}${C2.conv?` · ${C2.conv} cinta${C2.conv>1?'s':''}`:''} · ${C2.docks} muelles · ${C2.zones} zonas de preparación`;
   const lw=$('#ledW');if(lw)lw.textContent=C2.w+' m';const ll=$('#ledLev');if(ll)ll.textContent=LED.lev+' niveles'}
 function ledMoveOk(t,e,r){if(!inB(r.map((v,i)=>i===3&&t==='docks'?Math.min(v,ROW1):v)))return false;if(t==='docks')return!ledDockClash(r[0],r[2],e)&&!ledRackOn(r);return!ledClash(t,r,e)}
-const ledRackOn=r=>[...LED.E.rv.map(e=>ledRect('rv',e)),...LED.E.rh.map(e=>ledRect('rh',e))].some(q=>ovl(r,q));
+const ledRackOn=r=>[...LED.E.rv.map(e=>ledRect('rv',e)),...LED.E.rh.map(e=>ledRect('rh',e)),...LED.E.carr,...LED.E.conv].some(q=>ovl(r,q));
 // lo que se va a crear con la herramienta activa
 function ledDraft(){const d=LED.drag;if(!d)return null;const a=d.p0,b=d.p1,t=LED.tool,E=LED.E,c0=Math.min(a.c,b.c),c1=Math.max(a.c,b.c),r0=Math.min(a.r,b.r,ROW1),r1=Math.min(ROW1,Math.max(a.r,b.r));
   const out=(rect,items,label)=>{const ok=inB(rect)&&items.every(([tt,e])=>inB(ledRect(tt,e))&&!ledClash(tt,ledRect(tt,e)));return{rect,items,label,ok}};
@@ -2963,10 +3038,12 @@ function ledDraft(){const d=LED.drag;if(!d)return null;const a=d.p0,b=d.p1,t=LED
   if(t==='dock'){let d0=a.c,d1=Math.min(E.W+1,a.c+1);if(d1===d0&&d0>2)d0--;const top=(a.c===b.c&&a.r===b.r)||Math.min(a.r,b.r)>=ROW1-1?ROW1-3:Math.min(a.r,b.r);const rect=[d0,top,d1,ROW1];
     return{rect,items:[['docks',[d0,d1,top]]],label:'Muelle '+(E.docks.length+1),ok:inB(rect)&&!ledDockClash(d0,d1)&&!ledRackOn(rect)}}
   const rect=[c0,r0,c1,r1],lbl=`${((c1-c0+1)*CW).toFixed(0)} m × ${((r1-r0+1)*RH).toFixed(1)} m`;
+  if(t==='carr'){const e=[c0,r0,c1,r1,LED.carrK,cl,'S'];return out(rect,[['carr',e]],`${lbl} · ≈ ${carrCap(e)} ubicaciones`)}
+  if(t==='conv'||t==='sorter')return out(rect,[['conv',[c0,r0,c1,r1,t==='sorter'?'sorter':'belt',1]]],lbl);
   if(t==='room')return out(rect,[['rooms',['Oficina',c0,r0,c1,r1,'office']]],lbl);
   if(t==='table')return out(rect,[['tables',['Preparación',c0,r0,c1,r1]]],lbl);
   return{rect,items:[[t,rect]],label:lbl,ok:inB(rect)}}
-function ledCommit(q){const E=LED.E;if(!q.ok){toast(LED.tool==='dock'?'Ese muelle choca con otro muelle o con un rack: dejá al menos una columna entre portones y el andén libre.':'No entra ahí: se superpone con otro rack, sala o mesa, o se sale de la nave.');return}
+function ledCommit(q){const E=LED.E;if(!q.ok){toast(LED.tool==='dock'?'Ese muelle choca con otro muelle o con un rack: dejá al menos una columna entre portones y el andén libre.':'No entra ahí: se superpone con otro rack, equipo, sala, mesa o muelle, o se sale de la nave.');return}
   ledPush();let sel=null;
   for(const[t,e]of q.items){if(t==='docks'){E.docks.push(e);LED.cfg.push({use:'both',cl:CLI_IDS()});const o=E.docks.map((d,i)=>({d,c:LED.cfg[i]})).sort((p,q)=>p.d[0]-q.d[0]);E.docks=o.map(x=>x.d);LED.cfg=o.map(x=>x.c);sel={t,i:E.docks.indexOf(e)}}
     else if(t==='zone'){E.zones[LED.cl]=e;sel={t:'zone',k:LED.cl}}else if(t==='recv'||t==='disp'){E[t]=e;sel={t}}
@@ -3006,15 +3083,27 @@ function ledSide(){const el=$('#ledSide');if(!el)return;const s=LED.sel,e=ledGet
       <label class="led-f"><span>Tipo</span><select data-f="kind">${opt({rack:'Rack selectivo (pallets)',shelf:'Estantería (cajas)',bin:'Estantería de bines'},e[5]||'rack')}</select></label>
       <label class="led-f"><span>Frente (de dónde se toma la mercadería)</span><select data-f="side">${opt(v?{1:'Pasillo a la izquierda','-1':'Pasillo a la derecha'}:{1:'Pasillo arriba','-1':'Pasillo abajo'},e[3]||1)}</select></label>`}
     else if(s.t==='docks'){const d=LED.cfg[s.i]||{use:'both',cl:[]};hh+=`<label class="led-f"><span>Uso del muelle</span><select data-f="use">${opt(USE_LBL,d.use)}</select></label>
-      <p class="note">Clientes: ${d.cl.length?d.cl.map(cliName).join(', '):'ninguno'}. Después de aplicar, los cambiás en Panel de control › Clientes.</p>`}
+      <div class="led-f"><span>Clientes que lo usan</span>${C.clients.map(k=>`<label class="row" style="gap:8px"><input type="checkbox" data-f="dcl" value="${k.id}"${d.cl.includes(k.id)?' checked':''}><i style="width:10px;height:10px;border-radius:3px;background:${cliHex(k.id)}"></i>${esc(k.n)}</label>`).join('')}</div>
+      <label class="led-f"><span>Ancho del portón</span><select data-f="dw">${opt({1:'1 columna (2 m)',2:'2 columnas (4 m)'},e[1]-e[0]+1)}</select></label>
+      <p class="note">Arrastralo a lo largo de la pared para moverlo.</p>`}
+    else if(s.t==='carr'){hh+=`<p class="note">≈ <b>${carrCap(e).toLocaleString('es-AR')}</b> ubicaciones.</p>
+      <label class="led-f"><span>Tipo</span><select data-f="ckind">${opt({v:'Vertical (torre)',h:'Horizontal (circuito)'},e[4]==='h'?'h':'v')}</select></label>
+      <label class="led-f"><span>Cliente</span><select data-f="ccl">${cOpt(e[5])}</select></label>
+      ${e[4]==='h'?'':`<label class="led-f"><span>Ventana del operario hacia</span><select data-f="face">${opt({S:'Abajo (muelles)',N:'Arriba',E:'Derecha',W:'Izquierda'},e[6]||'S')}</select></label>`}
+      <p class="note">Operarios y autoelevadores lo rodean. Por ahora es visual: no guarda stock en la simulación.</p>`}
+    else if(s.t==='conv'){const ax=(r[2]-r[0]+1)*CW>=(r[3]-r[1]+1)*RH;hh+=`<label class="led-f"><span>Tipo</span><select data-f="vkind">${opt({belt:'Cinta transportadora',sorter:'Sorter (cinta con salidas)'},e[4])}</select></label>
+      <label class="led-f"><span>Avanza hacia</span><select data-f="dir">${opt(ax?{1:'La derecha','-1':'La izquierda'}:{1:'Abajo (muelles)','-1':'Arriba'},e[5]<0?-1:1)}</select></label>
+      <p class="note">Operarios y autoelevadores la rodean. Por ahora es visual: no cambia los tiempos de la simulación.</p>`}
     else if(s.t==='rooms')hh+=`<label class="led-f"><span>Nombre</span><input type="text" data-f="name" maxlength="28" value="${esc(e[0])}"></label><label class="led-f"><span>Tipo de sala</span><select data-f="rkind">${opt(ROOMK,e[5])}</select></label><p class="note">Los operarios van al comedor a almorzar y al vestuario al baño.</p>`;
     else if(s.t==='tables'||s.t==='areas')hh+=`<label class="led-f"><span>Nombre</span><input type="text" data-f="name" maxlength="28" value="${esc(e[0])}"></label>`;
     else if(s.t==='zone')hh+=`<label class="led-f"><span>Cliente de la zona</span><select data-f="zcl">${cOpt(s.k)}</select></label><p class="note">Acá los operarios arman y consolidan los pedidos del cliente.</p>`;
     else if(['recv','disp','cart'].includes(s.t))hh+=`<p class="note">Arrastrala para moverla o dibujala de nuevo con su herramienta para cambiar el tamaño.</p>`;
     hh+=`<button class="btn sm" data-ledact="del">Borrar</button>`}
   else hh=`<h3>Cómo se usa</h3><p class="note">1. Elegí una herramienta a la izquierda.<br>2. Dibujá sobre el plano arrastrando.<br>3. Con <b>Seleccionar y mover</b> tocás cualquier elemento para cambiar cliente, tipo o nombre, o arrastrarlo.<br>4. Tocá <b>Aplicar al gemelo</b> para verlo en 3D. Se guarda solo en este navegador.</p>
-    <p class="note" style="margin-top:6px">El borde naranja de cada rack marca su frente, del lado del pasillo.</p>`;
-  const c=ledCounts();hh+=`<h3>Resumen</h3><div class="led-stat"><span>Posiciones de pallet</span><b>${c.pos.toLocaleString('es-AR')}</b><span>Racks y estanterías</span><b>${c.racks}</b><span>Muelles</span><b>${c.docks}</b><span>Ancho × fondo</span><b>${c.w} × ${c.d.toFixed(0)} m</b></div>`;
+    <p class="note" style="margin-top:6px">El borde naranja de cada rack marca su frente, del lado del pasillo.</p>
+    <h3>Muelles (docks)</h3><div class="led-docks">${LED.E.docks.map((d,i)=>{const c=LED.cfg[i]||{use:'off',cl:[]};return`<div class="led-dock"><button class="btn sm" data-dsel="${i}" title="Elegir para editar">M${i+1}</button><select data-dock="${i}" aria-label="Uso del muelle ${i+1}">${opt(USE_LBL,c.use)}</select><span class="note">${c.cl.length?c.cl.map(cliName).join(', '):'sin clientes'}</span></div>`}).join('')}</div>
+    <p class="note">Para agregar uno, elegí <b>Muelle (dock)</b> y tocá cerca de la pared de abajo.</p>`;
+  const c=ledCounts();hh+=`<h3>Resumen</h3><div class="led-stat"><span>Posiciones de pallet</span><b>${c.pos.toLocaleString('es-AR')}</b><span>Racks y estanterías</span><b>${c.racks}</b>${c.carr?`<span>Carruseles (ubicaciones)</span><b>${c.carr} (${c.carrPos.toLocaleString('es-AR')})</b>`:''}${c.conv?`<span>Cintas y sorters</span><b>${c.conv}</b>`:''}<span>Muelles</span><b>${c.docks}</b><span>Ancho × fondo</span><b>${c.w} × ${c.d.toFixed(0)} m</b></div>`;
   const w=ledWarnings();if(w.length)hh+=w.map(t=>`<p class="led-warn">${esc(t)}</p>`).join('');el.innerHTML=hh}
 function ledApply(){const E=LED.E,q=ledClone(E),isDef=JSON.stringify(croqNorm(CROQ_DEF))===JSON.stringify(q)&&LED.lev===DEFAULTS.levels;
   const cfg=ledClone(LED.cfg);q.dockCfg=cfg;q.rev=Date.now();
@@ -3035,9 +3124,14 @@ function ledApply(){const E=LED.E,q=ledClone(E),isDef=JSON.stringify(croqNorm(CR
   $('#ledTools').addEventListener('click',e=>{const b=e.target.closest('[data-tool]');if(b){ledTool(b.dataset.tool);return}
     const m=e.target.closest('[data-mod]');if(m){ledModule(+m.dataset.mod);return}
     const l=e.target.closest('[data-lev]');if(l){const v=Math.max(1,Math.min(8,LED.lev+ +l.dataset.lev));if(v!==LED.lev){ledPush();LED.lev=v;ledDraw();ledSide()}}});
-  $('#ledTools').addEventListener('change',e=>{const t=e.target;if(t.id==='ledCl')LED.cl=t.value;else if(t.id==='ledSec')LED.sec=t.value;else if(t.id==='ledKind')LED.kind=t.value;else if(t.id==='ledModFill')LED.mod=t.checked});
-  $('#ledSide').addEventListener('click',e=>{if(e.target.closest('[data-ledact="del"]'))ledDelete(LED.sel)});
-  $('#ledSide').addEventListener('change',e=>{const f=e.target.dataset.f,s=LED.sel,el=ledGet(s);if(!f||!el)return;const v=e.target.value;ledPush();
+  $('#ledTools').addEventListener('change',e=>{const t=e.target;if(t.id==='ledCl')LED.cl=t.value;else if(t.id==='ledSec')LED.sec=t.value;else if(t.id==='ledKind')LED.kind=t.value;else if(t.id==='ledModFill')LED.mod=t.checked;else if(t.id==='ledCarrK')LED.carrK=t.value});
+  $('#ledSide').addEventListener('click',e=>{if(e.target.closest('[data-ledact="del"]'))ledDelete(LED.sel);const ds=e.target.closest('[data-dsel]');if(ds){LED.sel={t:'docks',i:+ds.dataset.dsel};LED.tool==='sel'||ledTool('sel');ledDraw();ledSide()}});
+  $('#ledSide').addEventListener('change',e=>{const dk=e.target.dataset.dock;if(dk!=null){ledPush();LED.cfg[+dk].use=e.target.value;ledDraw();ledSide();return}
+    const f=e.target.dataset.f,s=LED.sel,el=ledGet(s);if(!f||!el)return;const v=e.target.value;
+    if(f==='dw'){const w=+v,c0=el[0],c1=Math.min(LED.E.W+1,c0+w-1);if(ledDockClash(c0,c1,el)||ledRackOn([c0,el[2],c1,ROW1])){toast('No hay lugar para un portón más ancho ahí: movelo o liberá la columna de al lado.');ledSide();return}ledPush();el[1]=c1;ledDraw();ledSide();return}
+    ledPush();
+    if(f==='dcl'){const L=LED.cfg[s.i].cl,k=e.target.value;if(e.target.checked){if(!L.includes(k))L.push(k)}else LED.cfg[s.i].cl=L.filter(x=>x!==k)}
+    else if(f==='ckind')el[4]=v;else if(f==='ccl')el[5]=v;else if(f==='face')el[6]=v;else if(f==='vkind')el[4]=v;else if(f==='dir')el[5]=+v;else
     if(f==='cl')el[6]=v;else if(f==='sec')el[4]=v;else if(f==='kind')el[5]=v==='rack'?null:v;else if(f==='side')el[3]=+v;else if(f==='use')LED.cfg[s.i].use=v;
     else if(f==='name')el[0]=v.trim()||el[0];else if(f==='rkind')el[5]=v;else if(f==='zcl'&&v!==s.k){LED.E.zones[v]=el;delete LED.E.zones[s.k];LED.sel={t:'zone',k:v}}
     ledDraw();ledSide()});
@@ -3091,7 +3185,7 @@ $('#kpiBtn').addEventListener('click',()=>setKpiShow(!kpiShow));setKpiShow(kpiSh
 $('#siteName').textContent=C.site;
 if(typeof THREE==='undefined'||!THREE.OrbitControls){$('#scene').insertAdjacentHTML('beforeend','<p class="note" style="padding:16px">No se pudo cargar el motor 3D. Revisá la conexión y recargá la página.</p>');updateUI(true);return}
 if(innerWidth>=1100)openDrawer('config');
-init3D();updateUI(true);requestAnimationFrame(loop);
+init3D();setPlayUI();updateUI(true);requestAnimationFrame(loop);
 $('#zIn').addEventListener('click',()=>zoomBy(.7));$('#zOut').addEventListener('click',()=>zoomBy(1.4));$('#zHome').addEventListener('click',()=>setView('general'));
 $('#lblBtn').addEventListener('click',()=>{layers.labels=!layers.labels;applyLayers();if(tab==='config')renderConfig()});
 $('#zFull').addEventListener('click',()=>{const el=$('#view');const p=document.fullscreenElement?document.exitFullscreen():el.requestFullscreen?el.requestFullscreen():null;if(!p)toast('La pantalla completa no está disponible en esta vista.');else p.catch(()=>toast('La pantalla completa no está disponible en esta vista.'))});

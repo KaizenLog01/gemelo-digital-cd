@@ -6,8 +6,8 @@ Página publicada: https://gemelo-digital-cd.vercel.app
 
 ## Cómo funciona
 - index.html: la aplicación completa (Three.js, carga de Excel con SheetJS).
-- nube.js: cuentas de usuario (registro, ingreso, recuperar contraseña) y guardado automático en Supabase.
-- api/config.js: entrega al navegador la URL y la clave pública de Supabase desde las variables de entorno de Vercel.
+- nube.js: acceso libre, sin usuario ni contraseña. Guarda solo los cambios de cada persona en su propio navegador (localStorage).
+- api/config.js: quedó de la versión con cuentas de Supabase; la página ya no lo usa.
 
 ## Datos
-Cada usuario guarda su configuración, escenarios, simulación de ahorro, inventario y pedidos en la tabla gemelo_estado de Supabase. Las políticas de seguridad (RLS) hacen que cada uno solo vea y edite sus propios datos.
+Cada persona que entra arranca con datos de ejemplo. Su configuración, layout, escenarios, inventario y pedidos se guardan en su navegador: no se comparten con otros ni pasan entre dispositivos. "Empezar de cero" borra esos cambios.

@@ -537,7 +537,6 @@ input[type=datetime-local],input[type=number]{width:100%;min-width:0;padding:5px
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.1/build/mp4-muxer.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 (function(){
 "use strict";
@@ -3013,7 +3012,7 @@ function ledSide(){const el=$('#ledSide');if(!el)return;const s=LED.sel,e=ledGet
     else if(s.t==='zone')hh+=`<label class="led-f"><span>Cliente de la zona</span><select data-f="zcl">${cOpt(s.k)}</select></label><p class="note">Acá los operarios arman y consolidan los pedidos del cliente.</p>`;
     else if(['recv','disp','cart'].includes(s.t))hh+=`<p class="note">Arrastrala para moverla o dibujala de nuevo con su herramienta para cambiar el tamaño.</p>`;
     hh+=`<button class="btn sm" data-ledact="del">Borrar</button>`}
-  else hh=`<h3>Cómo se usa</h3><p class="note">1. Elegí una herramienta a la izquierda.<br>2. Dibujá sobre el plano arrastrando.<br>3. Con <b>Seleccionar y mover</b> tocás cualquier elemento para cambiar cliente, tipo o nombre, o arrastrarlo.<br>4. Tocá <b>Aplicar al gemelo</b> para verlo en 3D. Se guarda en tu cuenta.</p>
+  else hh=`<h3>Cómo se usa</h3><p class="note">1. Elegí una herramienta a la izquierda.<br>2. Dibujá sobre el plano arrastrando.<br>3. Con <b>Seleccionar y mover</b> tocás cualquier elemento para cambiar cliente, tipo o nombre, o arrastrarlo.<br>4. Tocá <b>Aplicar al gemelo</b> para verlo en 3D. Se guarda solo en este navegador.</p>
     <p class="note" style="margin-top:6px">El borde naranja de cada rack marca su frente, del lado del pasillo.</p>`;
   const c=ledCounts();hh+=`<h3>Resumen</h3><div class="led-stat"><span>Posiciones de pallet</span><b>${c.pos.toLocaleString('es-AR')}</b><span>Racks y estanterías</span><b>${c.racks}</b><span>Muelles</span><b>${c.docks}</b><span>Ancho × fondo</span><b>${c.w} × ${c.d.toFixed(0)} m</b></div>`;
   const w=ledWarnings();if(w.length)hh+=w.map(t=>`<p class="led-warn">${esc(t)}</p>`).join('');el.innerHTML=hh}
